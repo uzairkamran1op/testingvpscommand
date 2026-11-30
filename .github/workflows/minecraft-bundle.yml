@@ -1,0 +1,68 @@
+
+name: Prepare Minecraft server bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download and verify official files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p bundle
+          cd bundle
+
+          echo "Getting Paper build metadata..."
+          DATA="$(curl -fLsS \
+            -H 'User-Agent: UKPlayZ-Minecraft-Setup/1.0' \
+            'https://fill.papermc.io/v3/projects/paper/versions/1.21.4/builds')"
+
+          PAPER_URL="$(echo "$DATA" | jq -r '.[] | select(.id == 232) | .downloads["server:default"].url')"
+          PAPER_SHA="$(echo "$DATA" | jq -r '.[] | select(.id == 232) | .downloads["server:default"].checksums.sha256')"
+
+          test -n "$PAPER_URL"
+          test "$PAPER_URL" != "null"
+          test -n "$PAPER_SHA"
+          test "$PAPER_SHA" != "null"
+
+          echo "Downloading Paper 1.21.4 build 232..."
+          curl -fL --retry 3 "$PAPER_URL" -o paper-1.21.4-232.jar
+
+          echo "$PAPER_SHA  paper-1.21.4-232.jar" | sha256sum -c -
+
+          echo "Downloading official Mojang server file..."
+          curl -fL --retry 3 \
+            "https://piston-data.mojang.com/v1/objects/4707d00eb834b446575d89a61a11b5d548d8c001/server.jar" \
+            -o mojang_1.21.4.jar
+
+          echo "1066970b09e9c671844572291c4a871cc1ac2b85838bf7004fa0e778e10f1358  mojang_1.21.4.jar" \
+            | sha256sum -c -
+
+          sha256sum *.jar > SHA256SUMS
+          python3 -m zipfile -c ../bundle.zip *.jar SHA256SUMS
+
+          echo "Verified bundle created successfully."
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="daytona-paper-1.21.4-232"
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" bundle.zip --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" bundle.zip \
+              --repo "$REPO" \
+              --title "Daytona Paper 1.21.4 Build 232 Bundle" \
+              --notes "Official Paper and Mojang files with SHA-256 verification."
+          fi
